@@ -18,6 +18,7 @@ on:
       - .github/scripts/import_check.py
       - tests/conftest.py
       - tests/deprecations.py
+      - tests/ha_helpers.py
       - pytest.ini
       - requirements_tools.txt
       - custom_components/neumann_kh/manifest.json
@@ -79,6 +80,7 @@ jobs:
           HARNESS: ${{ steps.versions.outputs.harness }}
         run: |
           if [[ "$HARNESS" == true ]]; then
+            # Named with its version: pip does not pick a beta by itself.
             pip install "pytest-homeassistant==$HOMEASSISTANT" -r requirements_tools.txt
           else
             pip install "homeassistant==$HOMEASSISTANT"
