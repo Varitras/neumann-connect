@@ -18,6 +18,7 @@ on:
       - .github/scripts/import_check.py
       - tests/conftest.py
       - tests/deprecations.py
+      - tests/ha_helpers.py
       - pytest.ini
       - requirements_tools.txt
       - custom_components/neumann_kh/manifest.json
@@ -56,18 +57,17 @@ jobs:
               final = beta is None
               return int(year), int(month), int(patch), final, int(beta or 0)
 
-          releases = pypi("homeassistant")["releases"]
-          newest = max(
-              (
+          def available(name):
+              return {
                   version
-                  for version, files in releases.items()
+                  for version, files in pypi(name)["releases"].items()
                   if re.fullmatch(r"\d+\.\d+\.\d+(b\d+)?", version)
                   and files
                   and not all(file["yanked"] for file in files)
-              ),
-              key=order,
-          )
-          harness = bool(pypi("pytest-homeassistant")["releases"].get(newest))
+              }
+
+          newest = max(available("homeassistant"), key=order)
+          harness = newest in available("pytest-homeassistant")
           final = "b" not in newest
           print(f"Home Assistant {newest}; test harness for it: {harness}")
           with open(os.environ["GITHUB_OUTPUT"], "a") as output:
@@ -79,6 +79,7 @@ jobs:
           HARNESS: ${{ steps.versions.outputs.harness }}
         run: |
           if [[ "$HARNESS" == true ]]; then
+            # Named with its version: pip does not pick a beta by itself.
             pip install "pytest-homeassistant==$HOMEASSISTANT" -r requirements_tools.txt
           else
             pip install "homeassistant==$HOMEASSISTANT"

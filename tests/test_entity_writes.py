@@ -22,6 +22,7 @@ import pytest
 
 pytest.importorskip("homeassistant")
 
+from ha_helpers import device_info_value
 from homeassistant.exceptions import HomeAssistantError
 
 from custom_components.neumann_kh.const import (
@@ -289,9 +290,9 @@ def test_a_device_without_stored_identity_still_gets_a_complete_device_entry():
         _Coordinator(_Client()), _entry(serial="", vendor="", firmware_version="")
     )
     info = entity.device_info
-    assert info["identifiers"] == {(DOMAIN, "entry1")}
-    assert info["manufacturer"] == DEFAULT_VENDOR
-    assert info["sw_version"] is None
+    assert device_info_value(info, "identifiers") == {(DOMAIN, "entry1")}
+    assert device_info_value(info, "manufacturer") == DEFAULT_VENDOR
+    assert device_info_value(info, "sw_version") is None
 
 
 async def test_the_entity_shows_what_the_device_confirmed_not_what_was_sent():
