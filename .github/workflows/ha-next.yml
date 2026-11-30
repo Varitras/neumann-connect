@@ -57,18 +57,17 @@ jobs:
               final = beta is None
               return int(year), int(month), int(patch), final, int(beta or 0)
 
-          releases = pypi("homeassistant")["releases"]
-          newest = max(
-              (
+          def available(name):
+              return {
                   version
-                  for version, files in releases.items()
+                  for version, files in pypi(name)["releases"].items()
                   if re.fullmatch(r"\d+\.\d+\.\d+(b\d+)?", version)
                   and files
                   and not all(file["yanked"] for file in files)
-              ),
-              key=order,
-          )
-          harness = bool(pypi("pytest-homeassistant")["releases"].get(newest))
+              }
+
+          newest = max(available("homeassistant"), key=order)
+          harness = newest in available("pytest-homeassistant")
           final = "b" not in newest
           print(f"Home Assistant {newest}; test harness for it: {harness}")
           with open(os.environ["GITHUB_OUTPUT"], "a") as output:
