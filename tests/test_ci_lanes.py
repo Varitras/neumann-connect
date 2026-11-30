@@ -125,13 +125,21 @@ def test_the_latest_job_fails_unless_it_got_the_newest(tmp_path, installed, answ
 # --- the weekly look at the next release -------------------------------------
 
 
-def _find_next(monkeypatch, tmp_path, home_assistant: list[str], plugin: list[str]) -> dict:
+def _find_next(
+    monkeypatch,
+    tmp_path,
+    home_assistant: list[str],
+    plugin: list[str],
+    yanked_plugin: frozenset[str] = frozenset(),
+) -> dict:
     """The version step of ha-next.yml, with made-up releases on PyPI."""
     (step,) = [s for s in _steps("ha-next.yml", "next") if s.get("id") == "versions"]
     published = {"homeassistant": home_assistant, PLUGIN: plugin}
 
     def answer(url, timeout):
-        releases = {version: [{"yanked": False}] for version in published[url.split("/")[-2]]}
+        name = url.split("/")[-2]
+        yanked = yanked_plugin if name == PLUGIN else frozenset()
+        releases = {version: [{"yanked": version in yanked}] for version in published[name]}
         return io.StringIO(json.dumps({"releases": releases}))
 
     output = tmp_path / "output"
@@ -155,6 +163,18 @@ def test_the_next_release_and_its_test_plugin_are_told_apart(
 ):
     found = _find_next(monkeypatch, tmp_path, home_assistant, plugin)
     assert (found["homeassistant"], found["harness"], found["final"]) == expected
+
+
+def test_a_withdrawn_test_plugin_release_is_no_test_plugin(monkeypatch, tmp_path):
+    """pip still installs a yanked release when it is named exactly."""
+    found = _find_next(
+        monkeypatch,
+        tmp_path,
+        ["2027.2.0"],
+        ["2027.1.0", "2027.2.0"],
+        yanked_plugin=frozenset({"2027.2.0"}),
+    )
+    assert (found["homeassistant"], found["harness"]) == ("2027.2.0", "false")
 
 
 @pytest.mark.parametrize(("final", "exit_code"), [("true", 1), ("false", 0)])
