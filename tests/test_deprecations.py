@@ -18,8 +18,9 @@ import sys
 import warnings
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from functools import partial
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 
 import pytest
 
@@ -28,7 +29,10 @@ pytest.importorskip("ha_helpers")
 import conftest
 from deprecations import INTEGRATION, REPORTS, assert_listening, import_every_module
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import deprecation
 from homeassistant.helpers.deprecation import (
+    DeprecatedConstant,
+    check_if_deprecated_constant,
     deprecated_function,
     deprecated_hass_argument,
     deprecated_substitute,
@@ -59,14 +63,61 @@ Entity().new_name()
 """
 
 
+def _load_import_check() -> ModuleType:
+    """The script the next-release workflow runs where no test harness exists yet."""
+    path = Path(__file__).parents[1] / ".github" / "scripts" / "import_check.py"
+    spec = importlib.util.spec_from_file_location("import_check", path)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+import_check = _load_import_check()
+
+
+@pytest.fixture(autouse=True)
+def _no_real_import_from_a_hook_under_test(
+    monkeypatch: pytest.MonkeyPatch,
+) -> Iterator[None]:
+    """Fail a test that lets a hook under test import the integration for real.
+
+    The first import of a module with a deprecated constant reports it, and a
+    test that then takes REPORTS throws away the report the run itself
+    should fail on: a run of this file alone stayed green over one.
+    """
+    imported: list[str] = []
+    for module in (conftest, import_check):
+        monkeypatch.setattr(
+            module,
+            "import_every_module",
+            lambda name=module.__name__: imported.append(name),
+        )
+    yield
+    assert not imported, f"{imported} imported the integration for real; patch import_every_module"
+
+
 def _call_from(file_name: str, source: str, **names: object) -> None:
     """Run source as if it were a line of that file."""
-    code = compile(source, file_name, "exec")
+    code = compile(source, file_name, "exec", dont_inherit=True)
     exec(code, names)  # noqa: S102 - the frame Home Assistant attributes reports by
+
+
+def _module_with_a_deprecated_constant() -> ModuleType:
+    """A module that deprecates OLD_NAME the way Home Assistant's own do."""
+    module = ModuleType("homeassistant.deprecation_test")
+    module_globals = vars(module)
+    module_globals["_DEPRECATED_OLD_NAME"] = DeprecatedConstant("old", "NEW_NAME", "2099.1")
+    module_globals["__getattr__"] = partial(
+        check_if_deprecated_constant, module_globals=module_globals
+    )
+    return module
 
 
 def _helpers(hass: HomeAssistant) -> dict[str, object]:
     return {
+        "old_api": _module_with_a_deprecated_constant(),
         "replaced": deprecated_function("its replacement")(lambda: None),
         "takes_no_hass": deprecated_hass_argument()(lambda: None),
         "report_usage": report_usage,
@@ -101,6 +152,11 @@ REPORT_PROBES = {
         "replaced()",
         "The deprecated function",
     ),
+    "deprecated constant, from the integration": (
+        CALLER_FILE,
+        "old_api.OLD_NAME",
+        "The deprecated constant OLD_NAME",
+    ),
     "hass argument, from no integration": (
         ELSEWHERE_FILE,
         "takes_no_hass(hass)",
@@ -131,6 +187,48 @@ async def test_the_deprecation_check_recognises_home_assistants_reports(
     reported = [record.getMessage() for record in REPORTS.take()]
     assert len(reported) == 1, reported
     assert reported[0].startswith(opening), reported
+
+
+INHERITS_A_DEPRECATED_MEMBER = """
+from typing import Final
+
+class Base:
+    old: Final = DeprecatedEntityProperty("native_old", "2099.1")
+    native_old = None
+
+    def __init_subclass__(cls):
+        migrate_deprecated_entity_members(cls, Base)
+
+
+class Sensor(Base):
+    @property
+    def old(self):
+        return 1
+"""
+
+
+@pytest.mark.skipif(
+    not hasattr(deprecation, "migrate_deprecated_entity_members"),
+    reason="Home Assistant reports it from 2026.11 on",
+)
+@pytest.mark.parametrize(
+    ("module", "ours"),
+    [
+        (SENSOR_MODULE, True),
+        (f"custom_components.{INTEGRATION}_dev.sensor", False),
+        ("custom_components.other.sensor", False),
+    ],
+)
+def test_the_deprecation_check_recognises_a_deprecated_entity_member(
+    caplog: pytest.LogCaptureFixture,
+    module: str,
+    ours: bool,
+) -> None:
+    """Home Assistant names the class that provides it, not the integration."""
+    names = {**vars(deprecation), "__name__": module}
+    _call_from(CALLER_FILE, INHERITS_A_DEPRECATED_MEMBER, **names)
+    assert f"{module}::Sensor provides the deprecated old" in caplog.text
+    assert len(REPORTS.take()) == ours
 
 
 def _logs_with_a_traceback() -> None:
@@ -339,9 +437,10 @@ def test_the_suite_fails_on_reports_where_they_happen(
     ],
 )
 def test_a_report_after_the_last_test_keeps_a_more_telling_exit_status(
-    before: pytest.ExitCode, after: pytest.ExitCode
+    before: pytest.ExitCode, after: pytest.ExitCode, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A run that already failed keeps the status that says why."""
+    monkeypatch.setattr(conftest, "import_every_module", lambda: None)
     _a_report()
     session = SimpleNamespace(exitstatus=before)
     conftest.pytest_sessionfinish(session)
@@ -404,14 +503,6 @@ def test_a_deprecation_warning_in_the_integration_fails(category: type[Warning])
 
 
 def test_the_import_check_fails_on_a_report(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The next-release workflow runs it where no test harness exists yet."""
-    path = Path(__file__).parents[1] / ".github" / "scripts" / "import_check.py"
-    spec = importlib.util.spec_from_file_location("import_check", path)
-    assert spec is not None
-    assert spec.loader is not None
-    import_check = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(import_check)
-
     monkeypatch.setattr(import_check, "import_every_module", _a_report)
     assert import_check.main() == 1
     monkeypatch.setattr(import_check, "import_every_module", lambda: None)

@@ -18,6 +18,7 @@ import urllib.request
 
 import pytest
 import yaml
+from deprecations import REPORTS
 
 REPO = pathlib.Path(__file__).resolve().parents[1]
 WORKFLOWS = REPO / ".github" / "workflows"
@@ -191,3 +192,33 @@ def test_only_a_final_release_without_a_test_plugin_is_red(final, exit_code):
         check=False,
     )
     assert finished.returncode == exit_code, finished.stdout + finished.stderr
+
+
+def test_a_run_asked_to_prove_red_plants_a_report_the_check_catches(tmp_path):
+    """The proof that the next-release run can fail, planted before its tests.
+
+    A pre-push gate that runs the suite refuses a commit made red on purpose,
+    so the run plants the report itself when started by hand with prove_red.
+    """
+    workflow = yaml.safe_load((WORKFLOWS / "ha-next.yml").read_text(encoding="utf-8"))
+    # PyYAML reads the bare key `on` as the boolean True.
+    prove_red = workflow[True]["workflow_dispatch"]["inputs"]["prove_red"]
+    assert (prove_red["type"], prove_red["default"]) == ("boolean", False)
+
+    names = [step.get("name") for step in _steps("ha-next.yml", "next")]
+    assert names.index("Plant a deprecation report") < names.index("Run the tests")
+    step = _step("ha-next.yml", "next", "Plant a deprecation report")
+    assert step["if"] == "inputs.prove_red"
+
+    manifest = pathlib.Path("custom_components", "neumann_kh", "manifest.json")
+    (tmp_path / manifest).parent.mkdir(parents=True)
+    (tmp_path / manifest).write_bytes((REPO / manifest).read_bytes())
+    (tmp_path / "tests").mkdir()
+    subprocess.run(["bash", "-e", "-c", step["run"]], cwd=tmp_path, timeout=60, check=True)
+
+    (planted_file,) = (tmp_path / "tests").iterdir()
+    planted = {}
+    exec(planted_file.read_text(encoding="utf-8"), planted)  # noqa: S102 - the workflow's own output
+    (planted_test,) = [planted[name] for name in planted if name.startswith("test_")]
+    planted_test()
+    assert len(REPORTS.take()) == 1

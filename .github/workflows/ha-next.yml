@@ -12,6 +12,13 @@ on:
   schedule:
     - cron: "23 4 * * 1"
   workflow_dispatch:
+    inputs:
+      prove_red:
+        # A pre-push gate that runs the suite refuses a commit made red on
+        # purpose, so the proof that this run can fail is planted here.
+        description: Plant a deprecation report; the run must end red
+        type: boolean
+        default: false
   pull_request:
     paths:
       - .github/workflows/ha-next.yml
@@ -84,6 +91,20 @@ jobs:
           else
             pip install "homeassistant==$HOMEASSISTANT"
           fi
+      - name: Plant a deprecation report
+        if: inputs.prove_red
+        # The wording is one tests/deprecations.py matches.
+        run: |
+          domain=$(jq -r .domain custom_components/neumann_kh/manifest.json)
+          cat > tests/test_planted_report.py <<EOF
+          import logging
+
+
+          def test_planted_report():
+              logging.getLogger("homeassistant.helpers.frame").warning(
+                  "Detected that custom integration '$domain' uses a planted call"
+              )
+          EOF
       - name: Import every module
         run: python .github/scripts/import_check.py
       - name: Run the tests
