@@ -216,7 +216,9 @@ def test_a_run_asked_to_prove_red_plants_a_report_the_check_catches(tmp_path):
     (tmp_path / "tests").mkdir()
     subprocess.run(["bash", "-e", "-c", step["run"]], cwd=tmp_path, timeout=60, check=True)
 
+    (planted_file,) = (tmp_path / "tests").iterdir()
     planted = {}
-    exec((tmp_path / "tests" / "test_planted_report.py").read_text(encoding="utf-8"), planted)  # noqa: S102 - the workflow's own output
-    planted["test_planted_report"]()
+    exec(planted_file.read_text(encoding="utf-8"), planted)  # noqa: S102 - the workflow's own output
+    (planted_test,) = [planted[name] for name in planted if name.startswith("test_")]
+    planted_test()
     assert len(REPORTS.take()) == 1
