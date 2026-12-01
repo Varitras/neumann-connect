@@ -19,7 +19,7 @@ import warnings
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 
 import pytest
 
@@ -57,6 +57,41 @@ class Entity:
 
 Entity().new_name()
 """
+
+
+def _load_import_check() -> ModuleType:
+    """The script the next-release workflow runs where no test harness exists yet."""
+    path = Path(__file__).parents[1] / ".github" / "scripts" / "import_check.py"
+    spec = importlib.util.spec_from_file_location("import_check", path)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+import_check = _load_import_check()
+
+
+@pytest.fixture(autouse=True)
+def _no_real_import_from_a_hook_under_test(
+    monkeypatch: pytest.MonkeyPatch,
+) -> Iterator[None]:
+    """Fail a test that lets a hook under test import the integration for real.
+
+    The first import of a module with a deprecated constant reports it, and a
+    test that then takes REPORTS throws away the report the run itself
+    should fail on: a run of this file alone stayed green over one.
+    """
+    imported: list[str] = []
+    for module in (conftest, import_check):
+        monkeypatch.setattr(
+            module,
+            "import_every_module",
+            lambda name=module.__name__: imported.append(name),
+        )
+    yield
+    assert not imported, f"{imported} imported the integration for real; patch import_every_module"
 
 
 def _call_from(file_name: str, source: str, **names: object) -> None:
@@ -404,14 +439,6 @@ def test_a_deprecation_warning_in_the_integration_fails(category: type[Warning])
 
 
 def test_the_import_check_fails_on_a_report(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The next-release workflow runs it where no test harness exists yet."""
-    path = Path(__file__).parents[1] / ".github" / "scripts" / "import_check.py"
-    spec = importlib.util.spec_from_file_location("import_check", path)
-    assert spec is not None
-    assert spec.loader is not None
-    import_check = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(import_check)
-
     monkeypatch.setattr(import_check, "import_every_module", _a_report)
     assert import_check.main() == 1
     monkeypatch.setattr(import_check, "import_every_module", lambda: None)
