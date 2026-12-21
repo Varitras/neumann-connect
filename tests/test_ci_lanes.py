@@ -23,6 +23,9 @@ from deprecations import REPORTS
 REPO = pathlib.Path(__file__).resolve().parents[1]
 WORKFLOWS = REPO / ".github" / "workflows"
 PLUGIN = "pytest-homeassistant"
+# The plugin patches a habluetooth function at startup, but only its extra pins
+# that library. Installed bare, every test errored in setup once 10.0 dropped it.
+PLUGIN_WITH_PINS = PLUGIN + "[bluetooth]"
 
 
 def _steps(workflow: str, job: str) -> list[dict]:
@@ -45,7 +48,7 @@ def _installs_the_newest(step: dict) -> bool:
     unrelated 0.1.x release of the same name instead of failing.
     """
     spec = step.get("env", {}).get("PLUGIN_SPEC", "")
-    follows = re.fullmatch(PLUGIN + r">=20\d\d\.\d+", spec) is not None
+    follows = re.fullmatch(re.escape(PLUGIN_WITH_PINS) + r">=20\d\d\.\d+", spec) is not None
     return follows and '"$PLUGIN_SPEC"' in step["run"]
 
 
@@ -58,10 +61,11 @@ def test_the_latest_job_installs_the_newest_plugin():
     ("spec", "command"),
     [
         (PLUGIN + "-custom-component", 'pip install "$PLUGIN_SPEC"'),
-        (PLUGIN, 'pip install "$PLUGIN_SPEC"'),
-        (PLUGIN + "==2026.11.3", 'pip install "$PLUGIN_SPEC"'),
-        (PLUGIN + ">=0.1", 'pip install "$PLUGIN_SPEC"'),
-        (PLUGIN + ">=2026.11", "pip install -r requirements_test.txt"),
+        (PLUGIN_WITH_PINS, 'pip install "$PLUGIN_SPEC"'),
+        (PLUGIN_WITH_PINS + "==2026.11.3", 'pip install "$PLUGIN_SPEC"'),
+        (PLUGIN_WITH_PINS + ">=0.1", 'pip install "$PLUGIN_SPEC"'),
+        (PLUGIN_WITH_PINS + ">=2026.11", "pip install -r requirements_test.txt"),
+        (PLUGIN + ">=2026.11", 'pip install "$PLUGIN_SPEC"'),
     ],
 )
 def test_an_install_that_stops_following_is_refused(spec, command):
@@ -69,12 +73,16 @@ def test_an_install_that_stops_following_is_refused(spec, command):
 
 
 def _pins_the_own_plugin(requirements: str) -> bool:
-    return re.search(rf"^{PLUGIN}==20\d\d\.\d+\.\d+$", requirements, re.MULTILINE) is not None
+    pin = rf"^{re.escape(PLUGIN_WITH_PINS)}==20\d\d\.\d+\.\d+$"
+    return re.search(pin, requirements, re.MULTILINE) is not None
 
 
 def test_the_pin_is_home_assistants_own_plugin():
     assert _pins_the_own_plugin((REPO / "requirements_test.txt").read_text(encoding="utf-8"))
-    assert not _pins_the_own_plugin(f"# {PLUGIN}==2026.11.3\n{PLUGIN}-custom-component==0.13.375\n")
+    assert not _pins_the_own_plugin(f"{PLUGIN}==2026.11.3\n")
+    assert not _pins_the_own_plugin(
+        f"# {PLUGIN_WITH_PINS}==2026.11.3\n{PLUGIN}-custom-component==0.13.375\n"
+    )
 
 
 # --- the latest job checks what it got ---------------------------------------
