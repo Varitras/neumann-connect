@@ -87,7 +87,7 @@ jobs:
         run: |
           if [[ "$HARNESS" == true ]]; then
             # Named with its version: pip does not pick a beta by itself.
-            pip install "pytest-homeassistant==$HOMEASSISTANT" -r requirements_tools.txt
+            pip install "pytest-homeassistant[bluetooth]==$HOMEASSISTANT" -r requirements_tools.txt
           else
             pip install "homeassistant==$HOMEASSISTANT"
           fi

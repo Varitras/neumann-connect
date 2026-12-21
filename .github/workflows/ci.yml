@@ -85,7 +85,9 @@ jobs:
       # refuses tool names in run steps so every gate stays in check.sh.
       - env:
           PLUGIN_SPEC: "pytest-homeassistant-custom-component==0.13.371"
-        run: pip install "$PLUGIN_SPEC" "homeassistant==2026.10.0" -r requirements_tools.txt
+        # The old plugin patches a habluetooth function at startup without
+        # pinning it; 10.0 dropped that function.
+        run: pip install "$PLUGIN_SPEC" "homeassistant==2026.10.0" "habluetooth<10" -r requirements_tools.txt
       - name: The job must run the version hacs.json declares
         run: |
           python - <<'PY'
@@ -111,7 +113,7 @@ jobs:
         with:
           python-version: "3.14"
       - env:
-          PLUGIN_SPEC: "pytest-homeassistant>=2026.11"
+          PLUGIN_SPEC: "pytest-homeassistant[bluetooth]>=2026.11"
         run: pip install "$PLUGIN_SPEC" -r requirements_tools.txt
       # pip takes an older release and reports success when the newest needs
       # a newer Python or clashes with a pinned tool. Anything but the newest,
